@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+__pycache__
+.pytest_cache
+reports
+image
+tests
+k8s
+scripts
+docker-compose.yml
+pytest.ini

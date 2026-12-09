@@ -1,0 +1,93 @@
+GIẢI THÍCH MÃ NGUỒN - DỰ ÁN DEVSECOPS CI/CD (v3)
+================================================
+
+A. TỔNG QUAN LUỒNG XỬ LÝ
+Lập trình viên push mã lên GitHub -> GitHub Actions chạy .github/workflows/devsecops.yml.
+Các job chạy theo thứ tự nhờ khóa needs; job sau chỉ chạy khi job trước thành công:
+1. test: cài Python, chạy pytest.
+2. security: Gitleaks (secret), Semgrep (SAST), docker build, Trivy fs (SCA),
+   Trivy image (container scan), rồi Security Gate. Gate đạt mới lưu image thành artifact.
+3. candidate_image: tải image đã quét, tag theo commit SHA, push GHCR.
+4. deploy_staging: self-hosted runner apply manifest lên Kubernetes, chờ rollout,
+   tự rollback nếu lỗi.
+5. dast: ZAP baseline quét ứng dụng đang chạy trên staging.
+6. publish_release: gán tag latest cho image đã qua DAST.
+Pull request chỉ chạy test và security; các job build/push/deploy/dast/publish chỉ chạy trên main.
+
+B. GIẢI THÍCH TỪNG FILE
+1. app/app.py
+Ứng dụng Flask nhỏ làm đối tượng deploy.
+- GET /: trả JSON trạng thái. GET /health: health check cho Kubernetes/Docker.
+- GET /version: trả APP_VERSION (pipeline truyền commit SHA khi build, giúp kiểm tra bản đang chạy).
+- after_request thêm header bảo mật (CSP, X-Frame-Options, nosniff, ...), 404 trả JSON.
+- Chạy trực tiếp (python app/app.py) mặc định bind 127.0.0.1 để tránh bị Semgrep cảnh báo
+  bind 0.0.0.0. Trong container, Gunicorn bind 0.0.0.0:5000.
+
+2. app/requirements.txt, requirements-dev.txt
+requirements.txt: Flask và Gunicorn (đã pin phiên bản). requirements-dev.txt kế thừa và thêm pytest.
+
+3. tests/test_app.py, pytest.ini
+Dùng Flask test_client gọi endpoint không cần mở cổng mạng; kiểm tra status, JSON, 404, 405
+và header bảo mật. pytest.ini đặt pythonpath=app để "from app import app" hoạt động.
+
+4. Dockerfile
+- python:3.12-slim, tạo user UID/GID 10001 (đồng bộ với Kubernetes), cài dependency, copy app.
+- ARG APP_VERSION -> ENV để /version trả đúng bản build.
+- USER 10001:10001, HEALTHCHECK gọi /health, CMD chạy Gunicorn (worker-tmp-dir=/dev/shm).
+
+5. docker-compose.yml, .dockerignore, .gitignore
+Compose chạy 1 service web: publish 127.0.0.1:5000, read_only, tmpfs /tmp và /dev/shm,
+cap_drop ALL, no-new-privileges. .dockerignore loại .git, reports, tests, k8s... khỏi build
+context; .gitignore loại reports/, .venv/, image/.
+
+6. .github/workflows/devsecops.yml
+- permissions mặc định chỉ đọc, từng job khai báo quyền riêng; concurrency và timeout cho job.
+- Gitleaks: truyền safe.directory qua biến môi trường GIT_CONFIG_* để git trong container
+  không từ chối thư mục (lỗi "dubious ownership").
+- Semgrep: ruleset OWASP Top 10, Python, security-audit; xuất JSON; --metrics=off.
+- Build một lần, quét, rồi docker save; candidate_image docker load và push đúng image đó.
+- deploy_staging: tạo namespace, (tùy chọn) tạo imagePullSecret từ secrets, sed đổi image,
+  kubectl rollout status; nếu lỗi: in chẩn đoán và rollout undo.
+- dast: port-forward svc ra cổng 18080, chờ /health (tối đa 60s, hết hạn thì fail), chạy ZAP
+  baseline. Exit 0/2 chấp nhận; 1/3 làm job fail và chặn publish_release.
+
+6b. scripts/security_gate.py
+Security Gate. Đọc reports/gitleaks.json, semgrep.json, trivy-fs.json, trivy-image.json. Chính sách:
+Gitleaks có secret -> FAIL; Semgrep có finding ERROR/WARNING -> FAIL; Trivy có HIGH/CRITICAL -> FAIL.
+Thiếu/hỏng báo cáo cũng FAIL (fail-closed). Các công cụ quét giữ exit-code 0 để quét hết rồi gate
+liệt kê toàn bộ finding một lần; gate trả exit 1 để dừng pipeline. Chỉ dùng thư viện chuẩn Python.
+Chạy tay: python scripts/security_gate.py reports
+
+6c. .gitleaks.toml
+Dùng rule mặc định, bỏ qua .venv/, reports/, image/ để tránh false positive làm gate FAIL oan.
+
+7. .github/dependabot.yml
+Kiểm tra cập nhật hằng tuần cho pip (app/), Docker (base image) và GitHub Actions.
+Pull request do Dependabot tạo cần review và chạy lại pipeline.
+
+8. k8s/
+- namespace.yaml: tạo namespace devsecops.
+- deployment.yaml: 2 replicas, readiness/liveness gọi /health, requests/limits,
+  automountServiceAccountToken=false, seccomp RuntimeDefault, runAsNonRoot (UID 10001),
+  readOnlyRootFilesystem, allowPrivilegeEscalation=false, drop ALL capabilities,
+  emptyDir cho /tmp và /dev/shm, imagePullSecrets ghcr-pull (tùy chọn).
+- service.yaml: ClusterIP, cổng 80 -> 5000.
+
+E. ĐIỂM CẦN NHẤN MẠNH KHI BẢO VỆ
+1. Pipeline dừng khi test thất bại hoặc Security Gate không đạt.
+2. Phân biệt SAST, SCA, container scan và DAST.
+3. Vì sao DAST phải chạy sau khi deploy staging, và vì sao latest chỉ được gán sau DAST.
+4. Image được deploy chính là image đã quét (build một lần, không build lại).
+5. Rollback giảm thời gian phục hồi khi release lỗi.
+6. Số liệu thực nghiệm do nhóm tự chạy, không điền số giả.
+7. Giới hạn: scanner có false positive/negative; ZAP baseline chỉ quét thụ động.
+
+F. HƯỚNG DẪN THU THẬP SỐ LIỆU
+Mỗi lần chạy ghi: commit SHA, thời điểm bắt đầu/kết thúc, kết quả từng job, thời gian
+commit -> deploy, số lần deploy thành công/tổng, số vulnerability theo severity, số cảnh báo
+xác nhận là false positive, danh sách lỗi đã biết để đối chiếu false negative. So sánh quy
+trình thủ công và tự động trên cùng ứng dụng, cấu hình máy và tập kiểm thử.
+
+G. CẢNH BÁO
+Không commit secret thật. Nếu lộ secret, thu hồi/rotate ngay. Không chạy OWASP Juice Shop trên
+mạng công khai. Chỉ quét hệ thống có ủy quyền. Bộ demo cần review và harden thêm trước production.

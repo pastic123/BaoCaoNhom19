@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest==8.3.4
+# Fix CVE-2025-47273: setuptools 70.3.0 (venv mac dinh) -> >=78.1.1
+setuptools>=78.1.1
+wheel

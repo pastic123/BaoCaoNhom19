@@ -1,0 +1,12 @@
+title = "Nhom19 gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Thu muc sinh ra tu dong, khong phai ma nguon"
+paths = [
+  '''(^|[\\/])\.venv[\\/]''',
+  '''(^|[\\/])reports[\\/]''',
+  '''(^|[\\/])image[\\/]''',
+]
