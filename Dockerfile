@@ -2,7 +2,8 @@ FROM python:3.12-slim
 ARG APP_VERSION=dev
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
  && pip install --no-cache-dir --upgrade pip "setuptools>=78.1.1" wheel \
- && find /usr/local/lib -path '*/ensurepip/_bundled/*.whl' -delete
+ && find /usr/local/lib -path '*/ensurepip/_bundled/*.whl' -delete \
+ && rm -f /usr/local/lib/python3.12/site-packages/pip/_vendor/bom.cdx.json
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 APP_VERSION=${APP_VERSION}
 WORKDIR /app
 RUN addgroup --system --gid 10001 appgroup && adduser --system --uid 10001 --ingroup appgroup appuser
