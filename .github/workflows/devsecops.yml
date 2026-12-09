@@ -69,13 +69,13 @@ jobs:
       - name: Save scanned image
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: docker save "devsecops-demo:${GITHUB_SHA}" -o image/devsecops-demo.tar
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           name: candidate-image
           path: image/devsecops-demo.tar
           retention-days: 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: security-reports
@@ -163,7 +163,7 @@ jobs:
             zap-baseline.py -t http://127.0.0.1:18080 -J zap-report.json -r zap-report.html -m 3 || rc=$?
           echo "zap-baseline exit code: $rc"
           if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then exit "$rc"; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: zap-dast-report
