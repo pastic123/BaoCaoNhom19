@@ -1,6 +1,3 @@
-DỰ ÁN: DEVSECOPS CI/CD - NHÓM 19 (bản v3)
-=========================================
-
 1. MỤC ĐÍCH
 Pipeline tự động: checkout -> unit test -> Gitleaks -> Semgrep -> Docker build
 -> Trivy (filesystem + image) -> push candidate image (GHCR)
